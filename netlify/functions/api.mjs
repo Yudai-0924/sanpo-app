@@ -301,7 +301,7 @@ export default async (req, context) => {
         const ms = (await Promise.all(keys.map(k => st.get(k, { type: 'json' })))).filter(Boolean);
         return ms.sort((a, b) => a.at - b.at);
       };
-      const metaOut = async (id, meta) => ({ name: meta.name, owner: meta.owner, created: meta.created, members: (await membersOf(id)).map(m => ({ code: m.code, name: m.name })) });
+      const metaOut = async (id, meta) => ({ name: meta.name, owner: meta.owner, created: meta.created, members: (await membersOf(id)).map(m => ({ code: m.code, name: m.name, ...(m.team ? { team: m.team } : {}) })) });
       if (req.method === 'POST') {
         const b = await body(req, 20000);
         const op = str(b?.op, 8), code = str(b?.code, 8), token = str(b?.token, 64);
@@ -326,7 +326,7 @@ export default async (req, context) => {
         const mine = await st.get(`${id}/mem/${code}`, { type: 'json' });
         if (op === 'join') {
           if (!mine && (await st.list({ prefix: `${id}/mem/` })).blobs.length >= 30) return json({ error: 'このリーグは満員です（30人まで）' }, 409);
-          await st.setJSON(`${id}/mem/${code}`, { code, name: me, at: mine?.at ?? Date.now() });
+          await st.setJSON(`${id}/mem/${code}`, { code, name: me, at: mine?.at ?? Date.now(), ...(mine?.team ? { team: mine.team } : {}) });
           return json({ ok: true, id, meta: await metaOut(id, meta) });
         }
         if (!mine) return json({ error: 'このリーグに入っていません' }, 403);
@@ -337,6 +337,13 @@ export default async (req, context) => {
           if (!rest.length) await st.delete(`${id}/meta`);
           else if (meta.owner === code) { meta.owner = rest[0].code; await st.setJSON(`${id}/meta`, meta); }
           return json({ ok: true });
+        }
+        if (op === 'team') {
+          // チームのリーグ（2026-11）：自分のチーム名を決める（空なら抜ける）。チームは4人まで
+          const team = str(b?.team, 8).replace(/[<>&"'`]/g, '');
+          if (team) { const same = (await membersOf(id)).filter(m => m.team === team && m.code !== code).length; if (same >= 4) return json({ error: 'このチームは満員です（4人まで）' }, 409); }
+          await st.setJSON(`${id}/mem/${code}`, { ...mine, ...(team ? { team } : { team: undefined }) });
+          return json({ ok: true, meta: await metaOut(id, meta) });
         }
         if (op === 'rename') {
           if (meta.owner !== code) return json({ error: '名前を変えられるのは作った人だけです' }, 403);
